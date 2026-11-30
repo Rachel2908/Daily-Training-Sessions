@@ -1,0 +1,1278 @@
+### Day 53 — Salesforce Job-Switch Training 🚀
+
+Saturday, 28 November 2026 · 120 minutes · Advanced Developer Preparation
+
+Today's focus: Enterprise Integration Reliability — Retry Frameworks, Exponential Backoff, Circuit Breakers, Dead-Letter Queues and Integration Logging.
+
+Ab tak humne integrations implement karna seekha hai. Aaj hum production-level integrations design karna seekhenge.
+
+API successfully call karna aur ek reliable integration develop karna do alag cheezein hain. Real enterprise projects mein external servers unavailable ho sakte hain, network timeout ho sakta hai aur transactions fail ho sakte hain.
+
+Aaj ka objective hai in failures ko systematically handle karna.
+
+Today's 2-hour roadmap
+
+Salesforce — Integration reliability
+
+55 min
+
+Core Java — Callable, Future and CompletableFuture
+
+25 min
+
+Mini-project — Integration retry framework
+
+25 min
+
+Harness — Deployment and runtime failures
+
+10 min
+
+Interview assessment
+
+5 min
+
+### 1\. Salesforce — Enterprise Integration Reliability (55 minutes)
+
+### A. Understanding integration failures
+
+Imagine ek insurance company Salesforce se external policy management system ko customer aur policy details send karti hai.
+
+```apex
+HttpRequest req = new HttpRequest();
+
+req.setEndpoint('callout:Policy_API/policies');
+req.setMethod('POST');
+req.setHeader('Content-Type', 'application/json');
+req.setBody(requestBody);
+
+HttpResponse res = new Http().send(req);
+```
+
+Ab suppose external server returns:
+
+```text
+503 Service Unavailable
+```
+
+Ab kya karoge?
+
+* User ko error dikhaoge?
+
+* Transaction dobara execute karoge?
+
+* Failed request database mein store karoge?
+
+* Automatically retry karoge?
+
+* Support team ko notify karoge?
+
+Correct approach failure ki nature aur business requirement par depend karta hai.
+
+### B. Transient vs permanent failures
+
+Integration failures ko broadly do categories mein divide kar sakte hain.
+
+Transient failure
+
+Temporary problem jo future mein resolve ho sakti hai.
+
+Network timeout
+
+Rate limiting
+
+Temporary server outage
+
+Controlled retry possible
+
+Permanent failure
+
+Problem requiring correction or intervention.
+
+Invalid request data
+
+Missing permissions
+
+Incorrect API configuration
+
+Blind retry not recommended
+
+### HTTP status codes and retry decisions
+
+| Status    | Meaning               | Typical action                    |
+| --------- | --------------------- | --------------------------------- |
+| 200 / 201 | Success               | Mark successful                   |
+| 400       | Bad Request           | Correct request                   |
+| 401       | Unauthorized          | Check or refresh authentication   |
+| 403       | Forbidden             | Investigate permissions           |
+| 404       | Not Found             | Verify resource or endpoint       |
+| 408       | Request Timeout       | Consider retry                    |
+| 409       | Conflict              | Investigate conflict or duplicate |
+| 429       | Too Many Requests     | Respect Retry-After               |
+| 500       | Internal Server Error | Controlled retry                  |
+| 502       | Bad Gateway           | Controlled retry                  |
+| 503       | Service Unavailable   | Controlled retry                  |
+| 504       | Gateway Timeout       | Controlled retry                  |
+
+These are general guidelines. The external API's documented contract should determine the final behavior.
+
+Interview question: Should every failed integration be retried?
+
+Answer: No. Only failures that are reasonably recoverable should be retried automatically. Permanent validation and authorization errors should generally be logged and corrected instead.
+
+### C. What is a retry mechanism?
+
+A retry mechanism automatically attempts a failed operation again under predefined conditions.
+
+But imagine 5,000 Salesforce transactions fail because the ERP server is down. Agar sabhi transactions immediately retry karenge, toh external server par aur zyada load aa jayega.
+
+This is why we use Exponential Backoff.
+
+### D. Exponential Backoff
+
+Exponential Backoff gradually increases the waiting period between consecutive retry attempts.
+
+Delay_n = \\min(Cap,\\ Base \\times 2^{n-1})
+
+Example with a base delay of 1 minute:
+
+Retry timeline
+
+Initial request fails at minute 0
+
+Retry 1
+
+1m
+
++1 min
+
+Retry 2
+
+2m
+
++3 min
+
+Retry 3
+
+4m
+
++7 min
+
+Retry 4
+
+8m
+
++15 min
+
+Retry 5
+
+16m
+
++31 min
+
+Five retries occur over 31 minutes, excluding request execution time.
+
+### Interactive retry calculator
+
+Base delay
+
+1 min
+
+Maximum retries
+
+5
+
+Maximum delay per retry
+
+30 min
+
+Retry 1
+
+1 min
+
+Retry 2
+
+2 min
+
+Retry 3
+
+4 min
+
+Retry 4
+
+8 min
+
+Retry 5
+
+16 min
+
+Total waiting time
+
+### 31 min
+
+Total possible requests
+
+### 6
+
+Excludes request execution time, scheduling delays and jitter.
+
+### What is Jitter?
+
+Suppose 1,000 requests fail at exactly the same time. Even with exponential backoff, all 1,000 requests might retry together after one minute.
+
+Jitter introduces randomness into retry delays to distribute the load.
+
+Interview point: Exponential Backoff reduces retry frequency. Jitter reduces synchronized retry spikes.
+
+In Apex, do not keep a transaction running while waiting for the next retry. Persist the next attempt time and use an asynchronous dispatcher or an appropriate delayed Queueable mechanism.
+
+### E. What is a Circuit Breaker?
+
+A Circuit Breaker temporarily stops requests to an external service when repeated failures indicate that the service is unhealthy.
+
+It has three main states.
+
+| State     | Behavior                                                |
+| --------- | ------------------------------------------------------- |
+| Closed    | Normal requests are allowed                             |
+| Open      | Requests are temporarily blocked or deferred            |
+| Half-open | Limited requests test whether the service has recovered |
+
+### Circuit Breaker practice lab
+
+Example configuration: failure threshold = 3 consecutive failures
+
+Circuit state
+
+### Closed
+
+Consecutive failures
+
+### 0
+
+Send successSend failure
+
+Complete cooldownReset simulation
+
+Send three failures, then try sending another request. Complete the cooldown and send a successful request.
+
+Observe how the Circuit Breaker protects the external system.
+
+### Retry vs Circuit Breaker
+
+Retry attempts to recover an individual failed operation. A Circuit Breaker protects the system by temporarily preventing requests to an unhealthy dependency.
+
+Both patterns can work together.
+
+In Salesforce, a production Circuit Breaker needs shared state across transactions. A static Apex variable is not sufficient because static variables do not persist across separate Apex transactions.
+
+### F. What is a Dead-Letter Queue (DLQ)?
+
+Suppose an integration request has already exhausted its maximum retries.
+
+Ab us request ko delete karna sahi nahi hoga, especially agar wo payment, insurance policy ya customer information se related hai.
+
+A Dead-Letter Queue stores failed messages or requests that require investigation or manual recovery.
+
+Salesforce applications can implement a DLQ-like pattern using persistent custom objects or external messaging infrastructure.
+
+A DLQ should preserve enough information to diagnose and safely reprocess the request without unnecessarily exposing confidential information.
+
+### G. Design a reusable Salesforce Integration Framework
+
+Create a custom object:
+
+Integration Request — `Integration_Request__c`
+
+| Field API name     | Type           |
+| ------------------ | -------------- |
+| Payload__c         | Long Text Area |
+| Status__c          | Picklist       |
+| Attempt_Count__c   | Number         |
+| Next_Retry_At__c   | Date/Time      |
+| HTTP_Status__c     | Number         |
+| Error_Message__c   | Long Text Area |
+| Idempotency_Key__c | Text, Unique   |
+| Correlation_Id__c  | Text           |
+| Last_Attempt_At__c | Date/Time      |
+
+Configure these status values:
+
+Pending
+
+Waiting for initial execution
+
+Processing
+
+Claimed for execution
+
+Success
+
+External operation completed
+
+Retry
+
+Temporary failure; next attempt scheduled
+
+Dead Letter
+
+Permanent failure or retries exhausted
+
+### Step 1 — Retry policy class
+
+Separate retry decisions from actual callout logic.
+
+```apex
+public class IntegrationRetryPolicy {
+
+    public static final Integer MAX_ATTEMPTS = 5;
+
+    public static Boolean isRetryable(
+        Integer statusCode
+    ) {
+        return new Set<Integer>{
+            408, 429, 500, 502, 503, 504
+        }.contains(statusCode);
+    }
+
+    public static Integer getDelayMinutes(
+        Integer attempt
+    ) {
+        Integer delay = 1;
+
+        for (Integer i = 1; i < attempt; i++) {
+            delay = Math.min(60, delay * 2);
+        }
+
+        return delay;
+    }
+}
+```
+
+Here, `MAX_ATTEMPTS = 5` means one initial request and a maximum of four retries.
+
+### Why create a separate class?
+
+This is a practical example of the Single Responsibility Principle.
+
+The retry policy class decides whether and when to retry. The Queueable class executes the integration. The dispatcher identifies requests that are ready for processing.
+
+Each class has a separate responsibility and can be tested independently.
+
+### Step 2 — Queueable integration worker
+
+```apex
+public with sharing class IntegrationWorker
+    implements Queueable, Database.AllowsCallouts {
+
+    private Id requestId;
+
+    public IntegrationWorker(Id requestId) {
+        this.requestId = requestId;
+    }
+
+    public void execute(QueueableContext context) {
+
+        Integration_Request__c record = [
+            SELECT Id, Payload__c, Status__c,
+                   Attempt_Count__c,
+                   Idempotency_Key__c,
+                   Correlation_Id__c
+            FROM Integration_Request__c
+            WHERE Id = :requestId
+        ];
+
+        if (record.Status__c != 'Processing') {
+            return;
+        }
+
+        Integer attempt =
+            record.Attempt_Count__c == null
+            ? 1
+            : record.Attempt_Count__c.intValue() + 1;
+
+        record.Attempt_Count__c = attempt;
+        record.Last_Attempt_At__c = System.now();
+        record.Next_Retry_At__c = null;
+        record.Error_Message__c = null;
+        record.HTTP_Status__c = null;
+
+        try {
+
+            HttpRequest req = new HttpRequest();
+
+            req.setEndpoint(
+                'callout:Policy_API/policies'
+            );
+
+            req.setMethod('POST');
+
+            req.setHeader(
+                'Content-Type',
+                'application/json'
+            );
+
+            req.setHeader(
+                'Idempotency-Key',
+                record.Idempotency_Key__c
+            );
+
+            req.setHeader(
+                'X-Correlation-ID',
+                record.Correlation_Id__c
+            );
+
+            req.setBody(record.Payload__c);
+            req.setTimeout(20000);
+
+            HttpResponse res =
+                new Http().send(req);
+
+            Integer code = res.getStatusCode();
+
+            record.HTTP_Status__c = code;
+
+            if (code == 200 || code == 201) {
+
+                record.Status__c = 'Success';
+
+            } else {
+
+                handleFailure(
+                    record,
+                    attempt,
+                    IntegrationRetryPolicy
+                        .isRetryable(code),
+                    'HTTP failure: ' + code
+                );
+            }
+
+        } catch (CalloutException e) {
+
+            handleFailure(
+                record,
+                attempt,
+                true,
+                'Callout failed'
+            );
+        }
+
+        update record;
+    }
+
+    private static void handleFailure(
+        Integration_Request__c record,
+        Integer attempt,
+        Boolean retryable,
+        String message
+    ) {
+
+        record.Error_Message__c = message;
+
+        if (retryable &&
+            attempt <
+                IntegrationRetryPolicy.MAX_ATTEMPTS) {
+
+            record.Status__c = 'Retry';
+
+            record.Next_Retry_At__c =
+                System.now().addMinutes(
+                    IntegrationRetryPolicy
+                        .getDelayMinutes(attempt)
+                );
+
+        } else {
+
+            record.Status__c = 'Dead Letter';
+            record.Next_Retry_At__c = null;
+        }
+    }
+}
+```
+
+This is a learning implementation, not a complete production framework. It assumes a configured Named Credential, populated request identifiers and a separate dispatcher that claims each request before enqueueing it.
+
+For production, refine exception classification, honor `Retry-After`, introduce jitter, handle the API's actual success contract, enforce appropriate permissions and recover abandoned processing jobs. A `202 Accepted` response, for example, may require subsequent status verification.
+
+### Step 3 — Dispatcher architecture
+
+Scheduled Apex / Batch Dispatcher
+
+Find due Pending and Retry requests
+
+Claim Transaction
+
+Lock records and mark Processing
+
+Queueable Worker
+
+Execute callout in a separate transaction
+
+Retry Policy
+
+Classify response and calculate next attempt
+
+Integration Request Record
+
+Persist success, retry or dead-letter state
+
+The dispatcher must claim requests safely to prevent two workers from processing the same request simultaneously. A production implementation must also respect Queueable, callout and asynchronous execution limits.
+
+### Important Apex interview trap
+
+Why did we perform the callout before the `update record` statement?
+
+Because performing uncommitted DML before a callout in the same transaction can cause:
+
+```text
+You have uncommitted work pending.
+Please commit or rollback before calling out.
+```
+
+By claiming the request in one transaction and executing the callout in a separate Queueable transaction, we avoid this common problem.
+
+### H. Idempotency Key vs Correlation ID
+
+Ye dono identifiers similar lagte hain, but their purposes are different.
+
+| Idempotency Key                            | Correlation ID            |
+| ------------------------------------------ | ------------------------- |
+| Prevents duplicate business operations     | Tracks related operations |
+| Reused across retries                      | Links logs across systems |
+| Requires duplicate-handling implementation | Used for troubleshooting  |
+| Example: POLICY-CREATE-101                 | Example: TRACE-ABC-987    |
+
+Suppose Salesforce sends a policy creation request. The external system successfully creates the policy, but Salesforce experiences a timeout before receiving the response.
+
+Salesforce cannot determine from the timeout alone whether the policy was created.
+
+If Salesforce retries using the same idempotency key, an external system that supports idempotency can recognize the previous operation and avoid creating a duplicate policy.
+
+Simply adding an Idempotency-Key header does not guarantee idempotency. The receiving system must implement and honor it.
+
+### I. Integration logging and monitoring
+
+A good integration log should capture the endpoint identifier, request timestamp, response status, duration, attempt count, correlation ID and sanitized error information.
+
+Avoid logging access tokens, passwords, authorization headers or unnecessary customer and financial data.
+
+In an enterprise insurance environment, integration payloads may contain sensitive policy and customer information. Apply appropriate access restrictions, retention policies and encryption where required.
+
+### J. Agentforce — Handling integration failures
+
+Suppose a customer asks an Agentforce agent:
+
+> Has my insurance policy been issued?
+
+The agent calls an Apex action that retrieves policy information from an external system. Unfortunately, the external API is unavailable.
+
+The agent must not invent a policy status or claim that a failed operation succeeded.
+
+Agentforce failure-handling simulator
+
+External API response
+
+200 — Policy issued
+
+504 — Gateway timeout
+
+403 — Access forbidden
+
+429 — Rate limited
+
+Circuit Breaker open
+
+Has my insurance policy been issued?
+
+Your policy has been issued successfully, according to the verified policy system.
+
+Backend action
+
+Return verified policy information.
+
+### Suggested Agentforce action instructions
+
+The action should return structured fields such as `success`, `policyStatus`, `errorCode`, `retryable` and `lastVerifiedAt`.
+
+Agent instructions should require the agent to disclose unavailable information, avoid guessing, enforce customer authorization and escalate when verification cannot be completed.
+
+Retry logic should be controlled by the backend rather than allowing the agent to repeatedly invoke a failing action without limits.
+
+### K. Salesforce interview questions
+
+1. What is exponential backoff?
+
+2. What is the purpose of jitter?
+
+3. What is a Circuit Breaker?
+
+4. What is a Dead-Letter Queue?
+
+5. Should HTTP 400 be retried automatically?
+
+6. How would you implement delayed retries in Salesforce?
+
+7. What if the external API succeeds but Salesforce receives a timeout?
+
+8. Can a static Apex variable maintain Circuit Breaker state across transactions?
+
+9. How would you handle integration failure in Agentforce?
+
+10. Why separate the retry policy from the Queueable worker?
+
+Official study resource: [Salesforce Integration Patterns](https://architect.salesforce.com/fundamentals/integration-patterns?utm_source=chatgpt.com)
+
+### 2\. Core Java — Callable, Future and CompletableFuture (25 minutes)
+
+Kal humne Threads, Runnable, ExecutorService aur race conditions cover kiye the.
+
+Aaj hum seekhenge ki asynchronous Java tasks se result kaise retrieve karte hain aur multiple dependent tasks ko kaise combine karte hain.
+
+### A. Runnable vs Callable
+
+Runnable:
+
+```java
+Runnable task = () -> {
+    System.out.println("Processing policy");
+};
+```
+
+Callable:
+
+```java
+Callable<String> task = () -> {
+    return "Policy processed";
+};
+```
+
+| Runnable                                   | Callable                            |
+| ------------------------------------------ | ----------------------------------- |
+| run() method                               | call() method                       |
+| Does not return a result                   | Returns a result                    |
+| Cannot declare checked exceptions in run() | Can throw checked exceptions        |
+| Suitable for simple tasks                  | Suitable for result-producing tasks |
+
+### B. What is Future?
+
+A `Future` represents the result of an asynchronous computation that may not have completed yet.
+
+```java
+import java.util.concurrent.*;
+
+public class Main {
+
+    public static void main(String[] args)
+        throws Exception {
+
+        ExecutorService executor =
+            Executors.newSingleThreadExecutor();
+
+        try {
+
+            Callable<String> task = () -> {
+                return "Policy issued";
+            };
+
+            Future<String> future =
+                executor.submit(task);
+
+            System.out.println(
+                future.get()
+            );
+
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Output:
+
+```text
+Policy issued
+```
+
+### Important Future methods
+
+| Method             | Purpose                              |
+| ------------------ | ------------------------------------ |
+| get()              | Waits for and retrieves the result   |
+| get(timeout, unit) | Waits for a limited time             |
+| isDone()           | Checks whether computation completed |
+| cancel()           | Attempts to cancel the task          |
+| isCancelled()      | Checks cancellation status           |
+
+Interview trap: Does `future.get()` execute asynchronously?
+
+The submitted task may execute asynchronously, but `get()` can block the calling thread until the result is available.
+
+### C. CompletableFuture
+
+`CompletableFuture` supports composing asynchronous operations and processing their results through chained stages.
+
+```java
+import java.util.concurrent.CompletableFuture;
+
+public class Main {
+
+    public static void main(String[] args) {
+
+        CompletableFuture<String> future =
+            CompletableFuture.supplyAsync(() -> {
+                return "POL-101";
+            })
+            .thenApply(policyId -> {
+                return "Policy: " + policyId;
+            });
+
+        System.out.println(future.join());
+    }
+}
+```
+
+Expected output:
+
+```text
+Policy: POL-101
+```
+
+### Important CompletableFuture methods
+
+| Method          | Purpose                                    |
+| --------------- | ------------------------------------------ |
+| runAsync()      | Executes a task without a result           |
+| supplyAsync()   | Executes a task returning a result         |
+| thenApply()     | Transforms a result                        |
+| thenCompose()   | Chains dependent asynchronous operations   |
+| thenCombine()   | Combines two results                       |
+| exceptionally() | Recovers from an exception                 |
+| join()          | Retrieves the result, potentially blocking |
+
+Non-Async continuation methods such as `thenApply()` are not guaranteed to run on a separate thread.
+
+### D. thenApply vs thenCompose
+
+Suppose first operation retrieves a customer ID. Second operation uses that customer ID to retrieve policy information.
+
+Fetch customer
+
+CompletableFuture of Customer ID
+
+Fetch policy using customer ID
+
+Another asynchronous operation
+
+thenCompose
+
+Produces a single flattened future
+
+`thenApply()` transforms a value. If its function returns another future, the result can become a nested future.
+
+`thenCompose()` is appropriate when the next operation itself returns a future.
+
+### E. Handling asynchronous exceptions
+
+```java
+CompletableFuture<String> future =
+    CompletableFuture.<String>supplyAsync(() -> {
+
+        throw new RuntimeException(
+            "Policy service unavailable"
+        );
+
+    }).exceptionally(error -> {
+
+        return "Policy status unavailable";
+    });
+
+System.out.println(future.join());
+```
+
+Expected output:
+
+```text
+Policy status unavailable
+```
+
+Notice that the fallback does not incorrectly report that the policy was issued.
+
+This is the same reliability principle we applied to Agentforce today.
+
+### F. Java hands-on exercise
+
+Two independent services return the following results:
+
+```text
+Customer service: Customer A
+Policy service: POL-101
+```
+
+Write a Java program using two `CompletableFuture` instances and `thenCombine()`.
+
+Expected output:
+
+```text
+Customer A - POL-101
+```
+
+Try writing your own solution first.
+
+Reveal solution
+
+### Salesforce connection
+
+| Java                       | Salesforce                                              |
+| -------------------------- | ------------------------------------------------------- |
+| Callable                   | Result-producing task                                   |
+| Future                     | Conceptual asynchronous result handle                   |
+| CompletableFuture chaining | Conceptually similar to chained asynchronous processing |
+| Exception recovery         | Apex exception handling and retry policies              |
+| ExecutorService            | Platform-managed asynchronous execution in Apex         |
+
+Apex does not provide Java's CompletableFuture API. Also, an Apex `@future` method is not equivalent to a Java Future object.
+
+### 3\. Mini-project — Integration Retry Framework (25 minutes)
+
+Today's practical task is to implement and test the retry policy and Queueable worker.
+
+### Task 1 — Understand the request lifecycle
+
+Integration request simulator
+
+Maximum attempts: 5 · Idempotency key: POLICY-101
+
+Current status
+
+### Pending
+
+Attempts used
+
+### 0/5
+
+Next retry delay
+
+### —
+
+Retries remaining
+
+### 4
+
+Simulate the next external response
+
+200 Success
+
+400 Bad Request
+
+429 Rate Limit
+
+503 Unavailable
+
+Reset requestEach click represents the next eligible execution. Actual waiting time and Retry-After handling are omitted from this simulation.
+
+Try these scenarios:
+
+| Responses                      | Expected final status |
+| ------------------------------ | --------------------- |
+| 200                            | Success               |
+| 503 → 503 → 200                | Success               |
+| 400                            | Dead Letter           |
+| 503 → 400                      | Dead Letter           |
+| Five consecutive 503 responses | Dead Letter           |
+
+### Task 2 — Write an Apex retry policy test
+
+```apex
+@IsTest
+private class IntegrationRetryPolicyTest {
+
+    @IsTest
+    static void testRetryableErrors() {
+
+        System.assertEquals(
+            true,
+            IntegrationRetryPolicy.isRetryable(503)
+        );
+
+        System.assertEquals(
+            true,
+            IntegrationRetryPolicy.isRetryable(429)
+        );
+
+        System.assertEquals(
+            false,
+            IntegrationRetryPolicy.isRetryable(400)
+        );
+
+        System.assertEquals(
+            false,
+            IntegrationRetryPolicy.isRetryable(403)
+        );
+    }
+
+    @IsTest
+    static void testBackoff() {
+
+        System.assertEquals(
+            1,
+            IntegrationRetryPolicy.getDelayMinutes(1)
+        );
+
+        System.assertEquals(
+            2,
+            IntegrationRetryPolicy.getDelayMinutes(2)
+        );
+
+        System.assertEquals(
+            4,
+            IntegrationRetryPolicy.getDelayMinutes(3)
+        );
+
+        System.assertEquals(
+            60,
+            IntegrationRetryPolicy.getDelayMinutes(10)
+        );
+    }
+}
+```
+
+### Task 3 — Test the Queueable using HttpCalloutMock
+
+```apex
+@IsTest
+private class IntegrationWorkerTest {
+
+    private class ServiceUnavailableMock
+        implements HttpCalloutMock {
+
+        public HttpResponse respond(HttpRequest req) {
+
+            System.assertEquals(
+                'POLICY-101',
+                req.getHeader('Idempotency-Key')
+            );
+
+            HttpResponse res = new HttpResponse();
+
+            res.setStatusCode(503);
+            res.setBody('Service unavailable');
+
+            return res;
+        }
+    }
+
+    @IsTest
+    static void testRetryScheduled() {
+
+        Integration_Request__c request =
+            new Integration_Request__c(
+                Status__c = 'Processing',
+                Attempt_Count__c = 0,
+                Payload__c = '{"policyId":"101"}',
+                Idempotency_Key__c = 'POLICY-101',
+                Correlation_Id__c = 'TRACE-101'
+            );
+
+        insert request;
+
+        Test.setMock(
+            HttpCalloutMock.class,
+            new ServiceUnavailableMock()
+        );
+
+        Test.startTest();
+
+        System.enqueueJob(
+            new IntegrationWorker(request.Id)
+        );
+
+        Test.stopTest();
+
+        Integration_Request__c result = [
+            SELECT Status__c,
+                   Attempt_Count__c,
+                   Next_Retry_At__c,
+                   HTTP_Status__c
+            FROM Integration_Request__c
+            WHERE Id = :request.Id
+        ];
+
+        System.assertEquals(
+            'Retry',
+            result.Status__c
+        );
+
+        System.assertEquals(
+            1,
+            result.Attempt_Count__c
+        );
+
+        System.assertEquals(
+            503,
+            result.HTTP_Status__c
+        );
+
+        System.assertNotEquals(
+            null,
+            result.Next_Retry_At__c
+        );
+    }
+}
+```
+
+This test assumes an auto-number Name field on the custom object and that any additional org-specific required fields are populated.
+
+### Your independent assignment
+
+Write three additional test methods covering:
+
+| Scenario                                    | Expected assertion                 |
+| ------------------------------------------- | ---------------------------------- |
+| API returns 201                             | Status = Success                   |
+| API returns 400                             | Status = Dead Letter               |
+| Attempt count already 4 and API returns 503 | Status = Dead Letter, attempts = 5 |
+
+For all terminal states, assert that `Next_Retry_At__c` is null.
+
+Day 53 project progress
+
+0/8 completed
+
+### 0%
+
+Create Integration_Request__c metadata
+
+Implement IntegrationRetryPolicy
+
+Implement IntegrationWorker
+
+Write retry policy unit tests
+
+Write HTTP 503 mock test
+
+Write success and permanent failure tests
+
+Test maximum attempt exhaustion
+
+Design dispatcher and abandoned-job recovery
+
+Expected deliverable: A reusable retry policy, asynchronous callout worker, persistent request tracking object and automated tests, plus a dispatcher design.
+
+### 4\. Git / Harness — Deployment and Runtime Failures (10 minutes)
+
+### A. Deployment failure vs runtime failure
+
+Suppose your Harness pipeline successfully deploys an integration to SIT. All Apex tests pass. But after deployment, the external API returns 401.
+
+Does that mean the deployment failed?
+
+Not necessarily. The deployment may have succeeded while the integration failed at runtime.
+
+| Deployment failure          | Runtime failure                      |
+| --------------------------- | ------------------------------------ |
+| Apex compilation error      | External API unavailable             |
+| Missing metadata dependency | Expired authentication               |
+| Apex test failure           | Incorrect endpoint configuration     |
+| Deployment validation error | Insufficient integration permissions |
+
+### B. Enterprise deployment pipeline
+
+1
+
+Checkout Git branch
+
+Retrieve version-controlled metadata
+
+2
+
+Static code analysis
+
+Check security and code quality
+
+3
+
+Apex unit tests
+
+Test success and failure scenarios
+
+4
+
+Deployment validation
+
+Verify target-org compatibility
+
+5
+
+Approval and deployment
+
+Deploy approved changes
+
+6
+
+Configuration verification
+
+Verify Named and External Credentials
+
+7
+
+Integration smoke test
+
+Verify real authentication and endpoint access
+
+8
+
+Runtime monitoring
+
+Monitor errors, retries and dead-letter records
+
+### C. Today's Git practice — Inspect a faulty release
+
+Imagine the integration was working before the latest deployment.
+
+Use Git to identify what changed.
+
+```bash
+git log --oneline -10
+
+git show <commit-hash>
+
+git diff <working-commit> <failing-commit>
+```
+
+To compare changes in a specific class:
+
+```bash
+git diff <old-commit> <new-commit> -- \
+force-app/main/default/classes/IntegrationWorker.cls
+```
+
+If an approved commit introduced the issue on a shared branch, a revert can create a new commit that reverses its changes.
+
+```bash
+git revert <faulty-commit>
+```
+
+A Git revert does not automatically undo Salesforce data changes or external transactions. Those may require a separate reconciliation or compensating operation.
+
+### Interview scenario
+
+Your integration works in DEV and COMQA but fails in SIT with HTTP 401, even though the deployed Apex code is identical.
+
+Investigate:
+
+* Named Credential endpoint and authentication configuration.
+
+* External Credential principal and permission assignments.
+
+* Environment-specific OAuth client configuration.
+
+* Expired or missing credentials.
+
+* External system authorization and environment access.
+
+This follows the same environment-comparison approach you've used in your Salesforce work: identical code does not necessarily mean identical runtime configuration.
+
+### 5\. Day 53 interview assessment (5 minutes)
+
+Day 53 knowledge check
+
+0/10 answered
+
+1. Which failure is generally suitable for automatic retry?
+
+400 Bad Request
+
+503 Service Unavailable
+
+403 Forbidden
+
+2. What is the purpose of exponential backoff?
+
+Increase request frequency
+
+Delete failed requests
+
+Gradually increase retry delays
+
+3. Why introduce jitter?
+
+Avoid synchronized retries
+
+Increase Apex code coverage
+
+Generate OAuth tokens
+
+4. What happens when a Circuit Breaker is open?
+
+All requests are immediately retried
+
+Requests are temporarily blocked or deferred
+
+The external server is restarted
+
+5. Where should permanently failed requests be tracked?
+
+Only System.debug
+
+A temporary static variable
+
+Persistent dead-letter storage
+
+6. Does adding an Idempotency-Key header automatically prevent duplicate operations?
+
+Yes
+
+No
+
+7. Which Java interface returns a result from its task?
+
+Runnable
+
+Callable
+
+ThreadLocal
+
+8. Can Future.get() block the calling thread?
+
+Yes
+
+No
+
+9. Which method chains an asynchronous operation returning another CompletableFuture?
+
+thenCompose()
+
+isDone()
+
+shutdown()
+
+10. Does a successful Harness deployment guarantee that an external API works?
+
+Yes
+
+No
+
+Submit assessmentReset
+
+### Bonus — MNC scenario-based interview challenge
+
+Difficulty: Advanced
+
+An insurance company processes 10,000 policy requests daily. Salesforce sends each approved policy to an external policy management system.
+
+The external system experiences an outage for two hours. When it recovers, thousands of pending requests need to be processed. Some requests may already have succeeded externally before Salesforce received a timeout.
+
+Design an architecture that prevents duplicate policies, avoids overwhelming the recovered server, preserves failed requests, supports manual reprocessing and allows Agentforce to communicate accurate policy status to customers.
+
+Your answer should combine today's retry framework with yesterday's event-driven architecture. Think like a developer responsible for maintaining the integration in production, not just writing the initial Apex callout.
+
+Start Day 53 mock interview
+
+### Next session — Day 54
+
+Agentforce Advanced Development — Custom Apex Actions, Structured Inputs and Outputs, Grounding, Authorization and Human Escalation.
+
+Pichle kuch sessions mein humne integration architecture par kaafi focus kiya hai. Next session mein hum in concepts ko Agentforce ke andar practically implement karenge.
+
+We'll build an Insurance Policy Assistant that retrieves authorized policy information, handles external API failures, returns structured action results and escalates requests that require human intervention.
