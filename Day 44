@@ -1,0 +1,432 @@
+### Day 44 — Salesforce Job-Switch Training 🚀
+
+Sunday, 15 November 2026 · 2 hours · Advanced Salesforce Developer
+
+Aaj hum Apex Integration Testing, HttpCalloutMock, failure-path testing, aur resilient REST API design seekhenge.
+
+Day 43 mein humne Queueable Apex, retry mechanisms aur idempotency cover kiya tha. Aaj usi Customer Sync integration ko properly test karenge—without calling any real external API.
+
+This is particularly useful for Salesforce Developer interviews at MNCs, where writing working code is only half the job. You also need to prove that it behaves correctly when external systems fail.
+
+Today's 120-minute roadmap
+
+Salesforce — Integration testing and mocks
+
+55 min
+
+Core Java — JUnit 5 and Mockito
+
+25 min
+
+Hands-on — Customer Sync test suite
+
+25 min
+
+Git / Harness CI-CD quality gates
+
+10 min
+
+Quiz and revision
+
+5 min
+
+### 1\. Salesforce — Testing REST integrations (55 min)
+
+### A. Why do we need HttpCalloutMock?
+
+Salesforce Apex tests cannot make ordinary real HTTP callouts. Instead, we use `HttpCalloutMock` to provide controlled responses.
+
+That allows us to simulate a successful response, a server error, invalid data or a timeout-like exception without depending on the external service.
+
+Apex Test Method
+
+CustomerSyncJob
+
+Http.send(request)
+
+HttpCalloutMock.respond()
+
+Returns a controlled HTTP response
+
+Assert actual business outcome
+
+A good test checks more than whether the code executes. It verifies the HTTP method, endpoint, request body, idempotency key and resulting integration status.
+
+### B. Build a configurable mock
+
+Instead of creating a separate mock class for every HTTP status, use one configurable mock.
+
+```apex
+@IsTest
+private class CustomerSyncMock
+    implements HttpCalloutMock {
+
+    private Integer statusCode;
+    private String responseBody;
+
+    CustomerSyncMock(
+        Integer statusCode,
+        String responseBody
+    ) {
+        this.statusCode = statusCode;
+        this.responseBody = responseBody;
+    }
+
+    public HttpResponse respond(HttpRequest req) {
+
+        System.assertEquals('POST', req.getMethod());
+
+        System.assertEquals(
+            'callout:Customer_API/customers',
+            req.getEndpoint()
+        );
+
+        System.assertNotEquals(
+            null,
+            req.getHeader('Idempotency-Key')
+        );
+
+        Map<String, Object> payload =
+            (Map<String, Object>)
+            JSON.deserializeUntyped(req.getBody());
+
+        System.assert(payload.containsKey('salesforceId'));
+
+        HttpResponse res = new HttpResponse();
+        res.setStatusCode(statusCode);
+        res.setBody(responseBody);
+
+        return res;
+    }
+}
+```
+
+This mock can return `201`, `400`, `429`, `503` or another status as needed.
+
+### C. Test a successful callout
+
+Using the `CustomerSyncJob` from Day 43:
+
+```apex
+@IsTest
+private class CustomerSyncJobTest {
+
+    @IsTest
+    static void testSuccessfulSync() {
+
+        Account acc = new Account(
+            Name = 'Integration Test Account'
+        );
+        insert acc;
+
+        Test.setMock(
+            HttpCalloutMock.class,
+            new CustomerSyncMock(
+                201,
+                '{"customerId":"EXT-101"}'
+            )
+        );
+
+        Test.startTest();
+
+        System.enqueueJob(
+            new CustomerSyncJob(acc.Id)
+        );
+
+        Test.stopTest();
+    }
+}
+```
+
+This tests successful Queueable execution and validates the request through the mock's assertions.
+
+Important: Day 43's basic Queueable did not yet persist integration status. So this test cannot honestly assert that an Account is `Synced` until you implement that functionality.
+
+Once you add a status field or an integration-log object, query the persisted record and assert the expected outcome.
+
+### D. Failure-path testing
+
+Consider these scenarios:
+
+| Simulated result       | Expected business outcome                          |
+| ---------------------- | -------------------------------------------------- |
+| HTTP 201               | Mark successful                                    |
+| HTTP 400               | Permanent failure; no blind retry                  |
+| HTTP 401/403           | Record configuration/authentication issue          |
+| HTTP 429               | Retry according to rate-limit guidance             |
+| HTTP 503               | Retryable failure                                  |
+| Timeout                | Outcome uncertain; reconcile or retry idempotently |
+| Malformed success body | Parsing failure handled safely                     |
+
+A common interview mistake is to assert only that the callout returned a response. A stronger test verifies the business consequence.
+
+For example, after receiving 503, the integration request should be marked `Retry Pending`, with an incremented attempt count and a future retry time.
+
+### E. Timeout simulation
+
+A mock can throw a `CalloutException` to test exception handling:
+
+```apex
+@IsTest
+private class TimeoutMock implements HttpCalloutMock {
+
+    public HttpResponse respond(HttpRequest req) {
+        throw new CalloutException(
+            'Read timed out'
+        );
+    }
+}
+```
+
+Your production code must catch the appropriate exception and record a recoverable failure. Otherwise, the Queueable fails and its uncommitted status updates are rolled back.
+
+### F. Contract testing
+
+An integration contract defines what both systems expect.
+
+For Customer Sync, document:
+
+* HTTP method: `POST`
+
+* Endpoint: `/customers`
+
+* Required request fields: `salesforceId`, `name`
+
+* Idempotency behavior
+
+* Successful response schema
+
+* Error response schema
+
+* Retryable and non-retryable statuses
+
+For example, if the external API changes `customerId` to `id`, your parser may fail even though the HTTP status is 201.
+
+That is why contract tests should validate response structure, not only status codes.
+
+### Interview questions
+
+* Why can't ordinary Apex tests call external APIs directly?
+
+* What is the difference between `HttpCalloutMock` and `Test.startTest()`?
+
+* How would you test a Queueable callout?
+
+* How do you simulate HTTP 503 and timeout failures?
+
+* Why is 100% Apex code coverage insufficient to guarantee integration correctness?
+
+* How would you test idempotency when the external system owns duplicate prevention?
+
+* What should happen if a 201 response contains invalid JSON?
+
+### 2\. Core Java — JUnit 5 and Mockito (25 min)
+
+Java developers commonly use JUnit for unit testing and Mockito to replace dependencies with controlled test doubles.
+
+### A. Basic JUnit test
+
+```java
+import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.Test;
+
+class CalculatorTest {
+
+    @Test
+    void shouldAddTwoNumbers() {
+        Calculator calculator = new Calculator();
+
+        int result = calculator.add(10, 20);
+
+        assertEquals(30, result);
+    }
+}
+```
+
+`assertEquals(expected, actual)` verifies the result.
+
+### B. Mockito example
+
+Suppose a service depends on a repository:
+
+```java
+interface CustomerRepository {
+    String findCustomerName(int id);
+}
+
+class CustomerService {
+
+    private final CustomerRepository repository;
+
+    CustomerService(CustomerRepository repository) {
+        this.repository = repository;
+    }
+
+    String getCustomerName(int id) {
+        return repository.findCustomerName(id);
+    }
+}
+```
+
+Test it without a real database:
+
+```java
+@Test
+void shouldReturnCustomerName() {
+
+    CustomerRepository repo =
+        mock(CustomerRepository.class);
+
+    when(repo.findCustomerName(101))
+        .thenReturn("Rachel");
+
+    CustomerService service =
+        new CustomerService(repo);
+
+    assertEquals(
+        "Rachel",
+        service.getCustomerName(101)
+    );
+
+    verify(repo).findCustomerName(101);
+}
+```
+
+This assumes JUnit 5 and Mockito dependencies are installed, with the relevant static Mockito imports.
+
+### Java exercise
+
+Write three tests for a `CustomerService`:
+
+* Valid ID returns the correct customer.
+
+* Unknown ID returns a controlled not-found result.
+
+* Repository throws an exception, and the service handles or propagates it according to its contract.
+
+Interview connection: `HttpCalloutMock` and Mockito solve a similar testing problem: replacing external dependencies with predictable behavior. Their APIs and execution environments are different.
+
+### 3\. Hands-on — Customer Sync test suite (25 min)
+
+Your mini-project is to extend Day 43's Customer Sync Queueable and build a focused Apex test suite.
+
+Use these acceptance criteria:
+
+Integration test checklist
+
+0/6 completed
+
+201 response validates request and records success
+
+400 response records a non-retryable failure
+
+503 response records retry eligibility
+
+Timeout exception is handled and logged
+
+Malformed success JSON does not silently mark Synced
+
+Idempotency key is stable across retries
+
+### Interactive test-case explorer
+
+Choose a simulated API outcome
+
+201 — Created
+
+400 — Bad Request
+
+429 — Rate Limited
+
+503 — Service Unavailable
+
+Timeout
+
+201 with malformed JSON
+
+Expected integration state
+
+### Retry Pending
+
+Retry?
+
+Yes
+
+Temporary external service failure
+
+The explorer describes expected outcomes, not results from an executed Apex test suite.
+
+### 4\. Git, GitHub and Harness CI/CD (10 min)
+
+Create a test-focused feature branch:
+
+```bash
+git switch -c test/customer-sync-failure-paths
+
+git add force-app/
+git commit -m "Add Customer Sync integration tests"
+
+git push -u origin test/customer-sync-failure-paths
+```
+
+For Harness, design a quality gate that requires Apex tests and static analysis to pass before a deployment is promoted.
+
+A practical pipeline:
+
+`Checkout → Static Analysis → Apex Tests → Deployment Validation → Approval → Deploy`
+
+In an interview, explain what you would do if a test passes in DEV but fails in SIT: compare metadata, permissions, Named Credential configuration, test data assumptions, automation and actual error logs before changing production logic.
+
+### 5\. Day 44 quiz (5 min)
+
+Day 44 knowledge check
+
+0/5 answered
+
+1. What is the primary purpose of HttpCalloutMock?
+
+Make real external calls faster
+
+Provide controlled responses in Apex tests
+
+Automatically retry callouts
+
+2. Which response is typically retryable?
+
+400
+
+503
+
+201
+
+3. What should happen when HTTP 201 contains malformed JSON?
+
+Mark Synced anyway
+
+Handle contract/parsing failure
+
+Ignore the response
+
+4. What does Mockito verify(repo).findCustomerName(101) check?
+
+That the method was called
+
+That the database committed
+
+That an HTTP request succeeded
+
+5. Why isn't 100% code coverage enough?
+
+Coverage doesn't prove correct behavior
+
+It prevents deployment
+
+It automatically disables assertions
+
+Check answersReset
+
+Today's completion target: Write meaningful Apex integration tests, simulate HTTP success and failure responses, verify retry and idempotency behavior, understand JUnit/Mockito fundamentals, and explain how automated tests protect Salesforce deployments.
+
+Tomorrow's progression: Apex security testing, `System.runAs`, user-mode data access and permission-sensitive test scenarios—moving from integration reliability to secure enterprise development.
+
+I noticed you haven’t viewed this scheduled task in a while. Would you like me to keep it running?
