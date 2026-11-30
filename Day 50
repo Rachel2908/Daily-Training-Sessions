@@ -1,0 +1,816 @@
+### Day 50 — Salesforce Job-Switch Training 🚀
+
+Wednesday, 25 November 2026 · 120 minutes · Advanced Developer Preparation
+
+Today's focus: Salesforce Integration Masterclass — OAuth 2.0, Named Credentials, External Credentials, Access Tokens and Authentication Troubleshooting.
+
+Kal humne Agentforce grounding, guardrails aur secure agent actions cover kiye the. Aaj hum integration ke authentication layer ko detail mein samjhenge.
+
+Interview mein agar interviewer puche, "How would you securely integrate Salesforce with a third-party application?", toh tumhe sirf Apex callout nahi, poora authentication architecture explain karna aana chahiye.
+
+Today's 2-hour roadmap
+
+Salesforce — OAuth 2.0 and authentication
+
+55 min
+
+Core Java — Generics
+
+25 min
+
+Mini-project — Secure ERP Integration
+
+25 min
+
+Git / Harness — Secret management
+
+10 min
+
+Interview assessment
+
+5 min
+
+### 1\. Salesforce — OAuth 2.0 and secure integrations (55 minutes)
+
+### A. Inbound vs outbound integration
+
+Sabse pehle integration ki direction samajhna important hai, because isi se decide hota hai ki kaunsi authentication configuration chahiye.
+
+Inbound integration
+
+Outbound integration
+
+| Inbound                                       | Outbound                                     |
+| --------------------------------------------- | -------------------------------------------- |
+| External application calls Salesforce         | Salesforce calls external application        |
+| Salesforce exposes an API                     | External system exposes an API               |
+| External Client App or existing Connected App | Named Credential and External Credential     |
+| Example: ERP creates Salesforce Account       | Example: Salesforce fetches ERP order status |
+
+These are common configurations for OAuth-based integrations; other authentication mechanisms are also possible.
+
+### B. What is OAuth 2.0?
+
+OAuth 2.0 is an authorization framework that allows applications to obtain limited access to protected resources without directly sharing a user's password with the application.
+
+Imagine Salesforce needs to retrieve order details from an ERP system.
+
+Instead of sending a username and password with every API request, Salesforce obtains an access token and uses it to access the protected API.
+
+```http
+GET /api/orders/ORD-101 HTTP/1.1
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+### Important OAuth terminology
+
+| Term                 | Meaning                                           |
+| -------------------- | ------------------------------------------------- |
+| Client ID            | Identifies the application                        |
+| Client Secret        | Confidential credential used by certain clients   |
+| Access Token         | Credential used to access protected APIs          |
+| Refresh Token        | Used to obtain new access tokens, when issued     |
+| Scope                | Defines the requested or granted access           |
+| Authorization Server | Issues tokens                                     |
+| Resource Server      | Hosts the protected API                           |
+| Redirect URI         | Callback destination used in redirect-based flows |
+
+Interview trap: OAuth is primarily an authorization framework. OpenID Connect extends OAuth 2.0 to support authentication and identity information.
+
+### C. How OAuth 2.0 works
+
+Let's understand the Client Credentials flow, commonly used for machine-to-machine integrations.
+
+OAuth Client Credentials flow — simplified machine-to-machine authorization.
+
+The client authenticates with the authorization server, receives an access token and uses that token to access the ERP API.
+
+When the token expires, the client typically requests a new access token using its client credentials. This flow generally does not issue a refresh token.
+
+### D. Different OAuth flows
+
+Ye interview ke liye bahut important hai.
+
+| OAuth flow                   | Suitable use case                                  | Interactive login                          |
+| ---------------------------- | -------------------------------------------------- | ------------------------------------------ |
+| Authorization Code with PKCE | User-authorized web/mobile applications            | Usually yes                                |
+| Client Credentials           | Server-to-server integrations                      | No                                         |
+| JWT Bearer                   | Trusted server integration using signed assertions | No interactive login during token exchange |
+| Refresh Token grant          | Renewing access after initial authorization        | Usually no                                 |
+| Username-Password            | Legacy integrations                                | No, but requires user credentials          |
+
+Avoid choosing the Username-Password flow for new integrations. Prefer modern, appropriately secured alternatives.
+
+### Which flow should you choose?
+
+OAuth scenario practice
+
+Scenario 1
+
+Salesforce needs to synchronize orders with ERP every night.
+
+Client Credentials
+
+Authorization Code with PKCE
+
+JWT Bearer
+
+Refresh Token grant
+
+Check answer
+
+### E. Access Token vs Refresh Token
+
+| Access Token                | Refresh Token                     |
+| --------------------------- | --------------------------------- |
+| Used to call protected APIs | Used to request new access tokens |
+| Usually short-lived         | Often longer-lived                |
+| Sent to resource server     | Sent to authorization server      |
+| May expire or be revoked    | May expire, rotate or be revoked  |
+
+Never assume that access tokens last exactly one hour. Expiration depends on the provider and configured policies.
+
+### F. Named Credential vs External Credential
+
+This is one of the most important Salesforce integration interview questions.
+
+Apex Class
+
+callout:ERP_API/orders/ORD-101
+
+Named Credential
+
+Name: ERP_API
+
+URL: [https://erp.example.com](https://erp.example.com?utm_source=chatgpt.com)
+
+Defines the endpoint and references the External Credential.
+
+External Credential
+
+Authentication: OAuth 2.0
+
+Principal: ERP Service Account
+
+Defines authentication configuration and principals.
+
+Authenticated external API request
+
+The Named Credential handles the destination, while the External Credential defines how Salesforce authenticates.
+
+Permission sets can grant users access to the appropriate External Credential principal. Sensitive authentication material is managed through the relevant credential configuration rather than hardcoded in Apex.
+
+### Configuration practice
+
+In an appropriately enabled development org:
+
+* Navigate to Setup → Named Credentials.
+
+* Create an External Credential using the provider's supported OAuth flow.
+
+* Configure the principal and required authentication parameters.
+
+* Create a Named Credential referencing that External Credential.
+
+* Grant External Credential principal access through a permission set.
+
+* Complete authentication or credential provisioning and test the callout.
+
+Official reference: [Salesforce Named Credentials Developer Guide](https://developer.salesforce.com/docs/platform/named-credentials/overview?utm_source=chatgpt.com)
+
+### G. Write a secure Apex REST callout
+
+Assume our Named Credential is called `ERP_API`.
+
+```apex
+public with sharing class ERPOrderService {
+
+    public class OrderResponse {
+        public String orderId;
+        public String status;
+    }
+
+    public class IntegrationException
+        extends Exception {}
+
+    public static OrderResponse getOrderStatus(
+        String orderId
+    ) {
+        if (String.isBlank(orderId) ||
+            !Pattern.matches(
+                '[A-Za-z0-9-]{1,40}', orderId
+            )) {
+
+            throw new IntegrationException(
+                'Invalid Order ID'
+            );
+        }
+
+        HttpRequest req = new HttpRequest();
+
+        req.setEndpoint(
+            'callout:ERP_API/orders/' + orderId
+        );
+
+        req.setMethod('GET');
+        req.setHeader('Accept', 'application/json');
+        req.setTimeout(10000);
+
+        HttpResponse res = new Http().send(req);
+
+        if (res.getStatusCode() == 200) {
+
+            OrderResponse result = (OrderResponse)
+                JSON.deserialize(
+                    res.getBody(),
+                    OrderResponse.class
+                );
+
+            if (result == null ||
+                result.orderId != orderId ||
+                String.isBlank(result.status)) {
+
+                throw new IntegrationException(
+                    'Invalid ERP response'
+                );
+            }
+
+            return result;
+        }
+
+        throw new IntegrationException(
+            'ERP request failed: ' +
+            res.getStatusCode()
+        );
+    }
+}
+```
+
+### Understand each important line
+
+| Code               | Purpose                           |
+| ------------------ | --------------------------------- |
+| callout:ERP_API    | References the Named Credential   |
+| setMethod('GET')   | Retrieves data                    |
+| setTimeout(10000)  | Configures a 10-second timeout    |
+| Http.send()        | Executes the callout              |
+| getStatusCode()    | Checks the HTTP response          |
+| JSON.deserialize() | Converts JSON into an Apex object |
+
+Notice that we have not manually written:
+
+```apex
+req.setHeader(
+    'Authorization',
+    'Bearer ' + accessToken
+);
+```
+
+When the Named Credential is appropriately configured to generate the authorization header, Salesforce handles that authentication.
+
+Security note: This example is an integration service, not a complete customer-facing agent action. Before exposing it through Agentforce, verify that the requesting customer is authorized to access the order. Also handle malformed JSON and callout exceptions at the appropriate service boundary.
+
+### H. HTTP 401 vs 403 — production debugging
+
+Integration troubleshooting lab
+
+401403404429503
+
+### 401 — Unauthorized
+
+Common cause
+
+Missing, expired or invalid authentication credentials.
+
+What to investigate
+
+Inspect OAuth configuration, token validity, token audience and authorization headers.
+
+Remember that Salesforce-side credential access errors can also occur before any HTTP request reaches the external server.
+
+### Salesforce interview questions with answers
+
+1. What is the difference between Named Credential and External Credential?
+
+2. What is the difference between OAuth and JWT?
+
+3. Can an access token be renewed without user interaction?
+
+4. Why should we avoid hardcoding credentials in Apex?
+
+5. What is the difference between Named Principal and Per User Principal?
+
+6. Do we need Remote Site Settings when using Named Credentials?
+
+7. What is the difference between Connected Apps and External Client Apps?
+
+8. How would you troubleshoot an integration working in DEV but failing in SIT?
+
+Try answering each question aloud before revealing the answer.
+
+### 2\. Core Java — Generics (25 minutes)
+
+Aaj hum Generics padhenge. Ye Java collections, reusable services aur integration response wrappers ke liye important hai.
+
+### A. Why do we need Generics?
+
+Without generics:
+
+```java
+ArrayList list = new ArrayList();
+
+list.add("Rachel");
+list.add(101);
+
+String name = (String) list.get(1);
+```
+
+This can throw a `ClassCastException` at runtime because the second element is an Integer, not a String.
+
+With generics:
+
+```java
+ArrayList<String> list = new ArrayList<>();
+
+list.add("Rachel");
+list.add("Developer");
+```
+
+If you try:
+
+```java
+list.add(101);
+```
+
+The compiler rejects it.
+
+Generics provide compile-time type safety and reduce unnecessary casting.
+
+### B. Generic class
+
+Suppose multiple integrations return different types of data, but every response needs a status code, message and data.
+
+Instead of creating a separate response wrapper for every data type, create one reusable generic class.
+
+```java
+class ApiResponse<T> {
+
+    private int statusCode;
+    private String message;
+    private T data;
+
+    public ApiResponse(
+        int statusCode,
+        String message,
+        T data
+    ) {
+        this.statusCode = statusCode;
+        this.message = message;
+        this.data = data;
+    }
+
+    public T getData() {
+        return data;
+    }
+
+    public int getStatusCode() {
+        return statusCode;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+}
+```
+
+Usage:
+
+```java
+ApiResponse<String> response =
+    new ApiResponse<>(
+        200,
+        "Success",
+        "Order Dispatched"
+    );
+
+System.out.println(response.getData());
+```
+
+Output:
+
+```text
+Order Dispatched
+```
+
+The same class can also hold an Integer:
+
+```java
+ApiResponse<Integer> response =
+    new ApiResponse<>(
+        200,
+        "Success",
+        150
+    );
+```
+
+One generic class can work with multiple data types while preserving type safety.
+
+### C. Generic methods
+
+```java
+public static <T> void printData(T data) {
+    System.out.println(data);
+}
+```
+
+Calling:
+
+```java
+printData("Salesforce");
+printData(100);
+printData(25.5);
+```
+
+Expected output:
+
+```text
+Salesforce
+100
+25.5
+```
+
+### D. Bounded Generics
+
+Sometimes you want to restrict which types are accepted.
+
+```java
+class Calculator<T extends Number> {
+
+    public double square(T number) {
+        return number.doubleValue()
+             * number.doubleValue();
+    }
+}
+```
+
+This supports numeric types such as Integer and Double, but not String.
+
+### Java interview questions
+
+* What are Generics, and why are they used?
+
+* What is the difference between `List<Object>` and `List<?>`?
+
+* What is a bounded type parameter?
+
+* What is type erasure?
+
+* Why can't Java directly use primitive types such as `int` as generic type arguments?
+
+### Your Java coding task
+
+Create an `ApiResponse<T>` class and use it with a String, Integer and custom Employee object.
+
+Expected output:
+
+```text
+200 - Order Delivered
+200 - 150
+200 - Employee ID: 101
+```
+
+Stretch challenge: Create a generic method that accepts `List<T>` and prints every element.
+
+Salesforce connection: Apex supports typed collections such as `List<Account>` and `Map<Id, Case>`, but it does not support arbitrary user-defined generic classes in the same way Java does.
+
+### 3\. Hands-on project — Agentforce ERP Order Tracking (25 minutes)
+
+Today we'll connect Agentforce and Salesforce integrations into a single practical use case.
+
+### Business requirement
+
+A customer asks an Agentforce agent:
+
+"Where is my order ORD-101?"
+
+The agent must retrieve the latest order status from the external ERP system and return verified information.
+
+Customer Support Agent
+
+Receives customer request
+
+Order Tracking Action
+
+Validate input and verified customer access
+
+ERPOrderService
+
+Apex HTTP callout
+
+Named + External Credential
+
+Managed OAuth authentication
+
+External ERP
+
+Returns order JSON
+
+Agent response
+
+Return verified status or safe error message
+
+### Task 1 — Write an Apex test mock
+
+```apex
+@IsTest
+private class ERPOrderMock
+    implements HttpCalloutMock {
+
+    public HttpResponse respond(HttpRequest req) {
+
+        System.assertEquals(
+            'GET',
+            req.getMethod()
+        );
+
+        System.assertEquals(
+            'callout:ERP_API/orders/ORD-101',
+            req.getEndpoint()
+        );
+
+        HttpResponse res = new HttpResponse();
+
+        res.setStatusCode(200);
+
+        res.setBody(
+            '{"orderId":"ORD-101",' +
+            '"status":"Dispatched"}'
+        );
+
+        return res;
+    }
+}
+```
+
+### Task 2 — Write the test method
+
+```apex
+@IsTest
+private class ERPOrderServiceTest {
+
+    @IsTest
+    static void testSuccessfulOrderStatus() {
+
+        Test.setMock(
+            HttpCalloutMock.class,
+            new ERPOrderMock()
+        );
+
+        Test.startTest();
+
+        ERPOrderService.OrderResponse result =
+            ERPOrderService.getOrderStatus(
+                'ORD-101'
+            );
+
+        Test.stopTest();
+
+        System.assertEquals(
+            'ORD-101',
+            result.orderId
+        );
+
+        System.assertEquals(
+            'Dispatched',
+            result.status
+        );
+    }
+}
+```
+
+### Task 3 — Complete the negative test scenarios
+
+Write additional tests using configurable mocks for the following cases.
+
+| Test scenario                  | Expected outcome                                 |
+| ------------------------------ | ------------------------------------------------ |
+| HTTP 200, valid JSON           | Return Dispatched                                |
+| HTTP 401                       | Controlled authentication failure                |
+| HTTP 403                       | Controlled access failure                        |
+| HTTP 503                       | Service failure; eligible for policy-based retry |
+| Invalid Order ID               | Reject before callout                            |
+| Incorrect order ID in response | Reject response                                  |
+| Malformed JSON                 | Handle parsing failure safely                    |
+
+### Task 4 — Agentforce integration
+
+Design an invocable action that wraps `ERPOrderService` and returns a structured result containing `orderId`, `status`, `success` and a safe error message.
+
+For bulk execution, account for the maximum number of callouts per transaction. Do not blindly perform one callout for every input in an unbounded collection. Consider an ERP bulk endpoint or controlled asynchronous processing.
+
+Day 50 project progress
+
+0/7 completed
+
+### 0%
+
+Create ERPOrderService Apex class
+
+Understand Named and External Credential configuration
+
+Write successful callout test
+
+Write 401 and 403 failure tests
+
+Handle malformed JSON and invalid input
+
+Design Agentforce action with customer authorization
+
+Document expected versus actual test results
+
+If you don't have an Agentforce-enabled org or an actual ERP endpoint, complete the Apex mock tests and action design first. No live API is necessary for these unit tests.
+
+### 4\. Git / GitHub / Harness — Secret management (10 minutes)
+
+### A. What should never be committed to GitHub?
+
+| Safe to commit             | Keep out of Git      |
+| -------------------------- | -------------------- |
+| Apex classes               | OAuth client secrets |
+| Apex test classes          | Access tokens        |
+| Non-sensitive metadata     | Refresh tokens       |
+| Integration documentation  | Private signing keys |
+| Permission set definitions | Passwords            |
+
+Example `.gitignore` entries:
+
+```gitignore
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.jks
+secrets/
+```
+
+Remember, `.gitignore` does not remove secrets that have already been committed.
+
+If a secret is accidentally committed, revoke or rotate it promptly and follow your organization's repository-history remediation process.
+
+### B. Today's Git commands
+
+```bash
+git switch -c feature/erp-oauth-integration
+
+git status
+
+git diff
+
+git add force-app/
+
+git diff --cached
+
+git commit -m "Add secure ERP order integration"
+
+git push -u origin feature/erp-oauth-integration
+```
+
+### C. Harness CI/CD pipeline
+
+1
+
+Checkout Salesforce source
+
+2
+
+Scan for exposed secrets
+
+3
+
+Run static code analysis
+
+4
+
+Run Apex unit and mock tests
+
+5
+
+Validate Salesforce deployment
+
+6
+
+Deploy approved metadata
+
+7
+
+Provision environment-specific credentials
+
+8
+
+Run authenticated integration smoke test
+
+In Harness, sensitive values should be managed using an approved secret manager and referenced securely in pipeline configuration.
+
+Interview scenario: The Salesforce deployment passes all Apex tests, but the actual ERP callout fails in UAT.
+
+Why? Because `HttpCalloutMock` tests business logic without verifying real authentication, network connectivity or external API permissions. That's why post-deployment integration smoke tests are necessary.
+
+### 5\. Day 50 interview assessment (5 minutes)
+
+Day 50 knowledge check
+
+0/8 answered
+
+1. Which OAuth flow is commonly used for machine-to-machine integrations?
+
+Authorization Code with PKCE
+
+Client Credentials
+
+Username-Password is always required
+
+2. Which Salesforce component defines the external API endpoint?
+
+Named Credential
+
+Trigger Handler
+
+Permission Set Group
+
+3. Which component defines authentication configuration and principals?
+
+Custom Label
+
+External Credential
+
+Apex Test Class
+
+4. What is a refresh token used for?
+
+Calling every protected API directly
+
+Storing customer records
+
+Obtaining new access tokens
+
+5. An external API returns HTTP 403. What should you investigate?
+
+Only SOQL governor limits
+
+Permissions, scopes and external access policies
+
+Java compilation errors
+
+6. What is the primary benefit of Java Generics?
+
+Compile-time type safety and reusability
+
+Automatic database indexing
+
+Automatic OAuth authentication
+
+7. Does a successful HttpCalloutMock test prove that real OAuth authentication works?
+
+Yes
+
+No
+
+8. Where should OAuth client secrets be stored?
+
+Apex constants
+
+Public GitHub repository
+
+Managed credential configuration or approved secret manager
+
+Submit assessmentReset
+
+### Bonus MNC interview challenge
+
+Suppose an Agentforce agent calls an external ERP API. The integration works perfectly in DEV and SIT, but in UAT it returns HTTP 401.
+
+The Apex code is identical across all three environments.
+
+Explain:
+
+* What would you investigate first?
+
+* Could the Named Credential URL be responsible?
+
+* Could the External Credential principal configuration be responsible?
+
+* Would changing `with sharing` to `without sharing` solve the authentication problem?
+
+* How would you verify that the problem is not in the Apex code?
+
+Start Day 50 mock interview
+
+### Next session — Day 51
+
+Inbound Salesforce REST Integration and Custom Apex REST APIs.
+
+We'll cover `@RestResource`, `@HttpGet`, `@HttpPost`, REST API versus custom Apex REST, External Client App authorization, JSON request parsing, HTTP response codes and building an external application that securely creates or updates Salesforce records.
+
+Today's session focused on Salesforce calling external systems. Next we'll reverse the direction and learn how external systems securely communicate with Salesforce.
