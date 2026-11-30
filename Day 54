@@ -1,0 +1,1263 @@
+### Day 54 — Salesforce Job-Switch Training 🚀
+
+Sunday, 29 November 2026 · 120 minutes · Advanced Developer Preparation
+
+Today's focus: Agentforce Advanced Development — Custom Apex Actions, Structured Inputs and Outputs, Grounding, Authorization and Human Escalation.
+
+Day 52 mein humne Event-Driven Architecture padha tha, aur Day 53 mein Integration Reliability, Retry Frameworks aur Circuit Breakers.
+
+Aaj hum in concepts ko Agentforce ke saath connect karenge aur ek practical Insurance Policy Assistant develop karenge.
+
+Tumhare insurance-related Salesforce development experience ko dhyan mein rakhte hue, aaj ka project interview mein explain karne ke liye bhi useful rahega.
+
+Today's 2-hour roadmap
+
+Salesforce — Advanced Agentforce Development
+
+55 min
+
+Core Java — Design Patterns and Dependency Injection
+
+25 min
+
+Mini-project — Insurance Policy Assistant
+
+25 min
+
+Git / Harness — Environment configuration
+
+10 min
+
+Interview assessment
+
+5 min
+
+### 1\. Salesforce — Advanced Agentforce Development (55 minutes)
+
+### A. Understanding Agentforce architecture
+
+Agentforce sirf ek chatbot nahi hai jo predefined questions ke answers deta hai. An agent can interpret a user's request, determine an appropriate action, retrieve information and perform supported business operations within its configured boundaries.
+
+Imagine a customer asks:
+
+> Can you check whether my insurance policy has been issued?
+
+The agent needs to understand the request, identify the policy, verify authorization, retrieve the actual status and generate a grounded response.
+
+Customer Request
+
+What is the status of my policy?
+
+Agentforce Reasoning
+
+Understand intent and determine next steps
+
+Topic / Subagent
+
+Insurance Policy Management
+
+Custom Agent Action
+
+Get Policy Status
+
+Apex Service
+
+Authorization and business logic
+
+Salesforce / External API
+
+Retrieve verified policy information
+
+Grounded Response
+
+Your policy has been issued
+
+Agentforce terminology and builder interfaces can vary by release. Today we will focus on the underlying development concepts rather than release-specific button names.
+
+### B. Agentforce components
+
+| Component        | Responsibility                     | Example                          |
+| ---------------- | ---------------------------------- | -------------------------------- |
+| Agent            | Overall assistant                  | Insurance Assistant              |
+| Topic / Subagent | Business responsibility            | Policy Management                |
+| Instructions     | Behavioral guidance                | Never disclose unauthorized data |
+| Action           | Executable operation               | Get Policy Status                |
+| Input            | Information required by action     | Policy Number                    |
+| Output           | Information returned by action     | Policy Status                    |
+| Grounding        | Trusted information                | Salesforce policy record         |
+| Guardrails       | Behavioral and security boundaries | Prevent unauthorized disclosure  |
+
+### Instructions vs Actions
+
+Instructions tell the agent what it should do. Actions provide the actual capability to perform that operation.
+
+For example, an instruction might tell the agent to verify policy ownership before displaying information. But the Apex action must actually implement that authorization check.
+
+Instructions are not a replacement for backend security.
+
+### C. Types of Agentforce actions
+
+Flow-based action
+
+Suitable for declarative business processes, record updates and straightforward automation.
+
+Example: Create a customer support case.
+
+Apex-based action
+
+Suitable for complex business logic, custom authorization, integrations and reusable services.
+
+Example: Validate ownership and retrieve policy status from an ERP.
+
+Prompt Template action
+
+Suitable for grounded content generation, summarization and language-based tasks.
+
+Example: Generate a customer-friendly policy summary.
+
+### Interview scenario
+
+A business requires an agent to calculate an insurance premium using complex business rules and an external rating API.
+
+Which action would you choose?
+
+Apex-based action, because the calculation requires deterministic business logic, integration handling and validation. The language model should not independently invent premium calculations.
+
+### D. Invocable Apex — The foundation of custom actions
+
+You have already worked with Apex and invocable classes in Salesforce. Today we'll use that knowledge to expose business logic to Agentforce.
+
+Two important annotations:
+
+```apex
+@InvocableMethod
+```
+
+Exposes a supported Apex method as an invocable action.
+
+```apex
+@InvocableVariable
+```
+
+Exposes supported fields as action inputs or outputs.
+
+### Important rules
+
+| Rule                           | Explanation                                    |
+| ------------------------------ | ---------------------------------------------- |
+| Static method                  | Invocable method must be static                |
+| Public or global               | Required method visibility                     |
+| One invocable method per class | Other ordinary methods are allowed             |
+| Supported list-based parameter | Enables collection-based processing            |
+| Supported return type          | Can return structured results                  |
+| Input descriptions             | Help consumers understand required information |
+
+### E. Build your first custom Agentforce Apex action
+
+For today's exercise, assume a custom object named `Insurance_Policy__c` exists.
+
+| Field API name   | Data type       |
+| ---------------- | --------------- |
+| Policy_Number__c | Text, Unique    |
+| Status__c        | Picklist        |
+| Expiry_Date__c   | Date            |
+| Policy_Holder__c | Lookup(Contact) |
+
+We will initially build a read-only action for an authenticated internal Salesforce user with appropriately configured record access.
+
+```apex
+public with sharing class PolicyStatusAction {
+
+    public class Request {
+
+        @InvocableVariable(
+            label='Policy Number'
+            description='Unique insurance policy number'
+            required=true
+        )
+        public String policyNumber;
+    }
+
+    public class Response {
+
+        @InvocableVariable
+        public Boolean success;
+
+        @InvocableVariable
+        public String policyStatus;
+
+        @InvocableVariable
+        public Date expiryDate;
+
+        @InvocableVariable
+        public String errorCode;
+
+        @InvocableVariable
+        public String message;
+    }
+
+    @InvocableMethod(
+        label='Get Insurance Policy Status'
+        description='Retrieve accessible policy status'
+    )
+    public static List<Response> getStatus(
+        List<Request> requests
+    ) {
+
+        List<Response> responses =
+            new List<Response>();
+
+        if (requests == null) {
+            return responses;
+        }
+
+        Set<String> policyNumbers =
+            new Set<String>();
+
+        for (Request req : requests) {
+
+            if (req != null &&
+                !String.isBlank(req.policyNumber)) {
+
+                policyNumbers.add(
+                    req.policyNumber.trim()
+                );
+            }
+        }
+
+        Map<String, Insurance_Policy__c> policyMap =
+            new Map<String, Insurance_Policy__c>();
+
+        Boolean accessError = false;
+
+        if (!policyNumbers.isEmpty()) {
+
+            try {
+
+                for (Insurance_Policy__c policy : [
+                    SELECT Policy_Number__c,
+                           Status__c,
+                           Expiry_Date__c
+                    FROM Insurance_Policy__c
+                    WHERE Policy_Number__c
+                        IN :policyNumbers
+                    WITH USER_MODE
+                ]) {
+
+                    policyMap.put(
+                        policy.Policy_Number__c,
+                        policy
+                    );
+                }
+
+            } catch (QueryException e) {
+
+                accessError = true;
+            }
+        }
+
+        for (Request req : requests) {
+
+            Response result = new Response();
+            result.success = false;
+
+            if (req == null ||
+                String.isBlank(req.policyNumber)) {
+
+                result.errorCode = 'INVALID_INPUT';
+                result.message =
+                    'A policy number is required.';
+
+            } else if (accessError) {
+
+                result.errorCode = 'LOOKUP_FAILED';
+                result.message =
+                    'Policy information is unavailable.';
+
+            } else {
+
+                Insurance_Policy__c policy =
+                    policyMap.get(
+                        req.policyNumber.trim()
+                    );
+
+                if (policy == null) {
+
+                    result.errorCode =
+                        'POLICY_UNAVAILABLE';
+
+                    result.message =
+                        'Policy information is unavailable.';
+
+                } else {
+
+                    result.success = true;
+                    result.policyStatus =
+                        policy.Status__c;
+
+                    result.expiryDate =
+                        policy.Expiry_Date__c;
+
+                    result.message =
+                        'Policy information retrieved.';
+                }
+            }
+
+            responses.add(result);
+        }
+
+        return responses;
+    }
+}
+```
+
+### Understand the code section by section
+
+| Section          | Responsibility                                   |
+| ---------------- | ------------------------------------------------ |
+| Request wrapper  | Defines action input                             |
+| Response wrapper | Defines structured action output                 |
+| Set              | Collects unique policy numbers                   |
+| SOQL             | Retrieves accessible policy records              |
+| Map              | Matches requests with retrieved policies         |
+| Response loop    | Returns one result for every input               |
+| User mode        | Enforces user-level data access during the query |
+
+Notice that we haven't written SOQL inside the request loop. This deliberately revises the bulkification concepts you've already practiced.
+
+Also, this implementation is an internal-user learning example. A customer-facing agent requires additional verified customer-identity and policy-ownership enforcement.
+
+### F. Why return structured outputs?
+
+We could simply return a String:
+
+```apex
+return 'Policy has been issued';
+```
+
+But this makes it harder for an agent or another automation to distinguish a successful result from a business failure.
+
+A structured response provides more useful information.
+
+Successful response
+
+```json
+{
+  "success": true,
+  "policyStatus": "Issued",
+  "errorCode": null
+}
+```
+
+Failed response
+
+```json
+{
+  "success": false,
+  "policyStatus": null,
+  "errorCode": "POLICY_UNAVAILABLE"
+}
+```
+
+The agent can use these fields to determine whether it should answer the customer, request more information or escalate.
+
+This is similar to the DTO (Data Transfer Object) pattern commonly used in Java enterprise applications.
+
+### G. Agentforce security — Very important for interviews
+
+Suppose an authenticated customer enters someone else's policy number.
+
+The policy exists in Salesforce. The agent's execution user has permission to read it.
+
+Should the agent display the policy details?
+
+No.
+
+There are multiple security layers that need to be considered.
+
+Authentication
+
+Who is making the request?
+
+Object-level security
+
+Can the execution user read the policy object?
+
+Field-level security
+
+Can the execution user read these particular fields?
+
+Record-level security
+
+Can the execution user access this policy record?
+
+Business authorization
+
+Does the verified customer have the right to view this policy?
+
+Output filtering
+
+Is every returned field necessary and appropriate?
+
+### with sharing vs WITH USER_MODE
+
+| Feature                         | with sharing  | WITH USER_MODE            |
+| ------------------------------- | ------------- | ------------------------- |
+| Record sharing enforcement      | Yes           | Yes                       |
+| Object permissions              | Not by itself | Yes                       |
+| Field permissions               | Not by itself | Yes                       |
+| Restriction rules               | Not by itself | Enforced where applicable |
+| Customer ownership verification | Not by itself | Not by itself             |
+
+This is especially important when an agent operates through a dedicated execution user with broader permissions than the customer.
+
+### Customer-facing authorization
+
+Conceptually, the policy query should include a verified ownership constraint:
+
+```apex
+SELECT Policy_Number__c, Status__c
+FROM Insurance_Policy__c
+WHERE Policy_Number__c = :policyNumber
+AND Policy_Holder__c = :verifiedContactId
+WITH USER_MODE
+```
+
+`verifiedContactId` must come from a trusted, authenticated identity mapping. It must not be accepted blindly from the customer's message or generated by the language model.
+
+### Security decision simulator
+
+Agentforce authorization lab
+
+Customer requests policy POL-101
+
+Customer identity verified
+
+Execution user has object access
+
+Execution user has field access
+
+Execution user has record access
+
+Customer is authorized for this policy
+
+### Access denied
+
+Customer ownership authorization failed.
+
+Agent response
+
+I'm unable to provide the requested policy information.
+
+Try granting every permission except customer authorization. Notice that the policy must still remain inaccessible.
+
+### H. Grounding and hallucination prevention
+
+Grounding means providing the agent with relevant, trusted information so that its response is based on actual business data.
+
+For our Insurance Assistant, possible grounding sources include Salesforce records, Knowledge articles, Data Cloud data, authorized external APIs and custom Apex action outputs.
+
+However, each source has different purposes.
+
+| Customer question            | Appropriate source                           |
+| ---------------------------- | -------------------------------------------- |
+| Has my policy been issued?   | Verified policy record or API                |
+| What documents are required? | Approved Knowledge article                   |
+| When does my policy expire?  | Authorized policy record                     |
+| How much premium do I owe?   | Verified billing system                      |
+| Can I get a refund?          | Approved refund rules and eligibility action |
+
+The agent should never calculate, assume or fabricate policy-specific information when authoritative information is unavailable.
+
+### I. Configure topic and action instructions
+
+For today's project, configure a Policy Management topic or equivalent subagent in your Agentforce environment.
+
+| Configuration        | Value                                          |
+| -------------------- | ---------------------------------------------- |
+| Name                 | Insurance Policy Management                    |
+| Scope                | Retrieve authorized policy information         |
+| Action               | Get Insurance Policy Status                    |
+| Required input       | Policy Number                                  |
+| Restricted operation | Unauthorized disclosure or policy modification |
+
+Suggested instructions:
+
+```text
+1. Identify the customer's policy-related request.
+
+2. Obtain the policy number if it is missing.
+
+3. Use the Get Insurance Policy Status action
+   to retrieve verified policy information.
+
+4. Do not treat a policy number as proof
+   of customer identity or ownership.
+
+5. Return policy status only when the action
+   reports success.
+
+6. Never invent policy status or expiry dates.
+
+7. If information is unavailable, explain
+   the limitation without exposing internal errors.
+
+8. Escalate eligible unresolved requests
+   through the configured support process.
+```
+
+These instructions guide the agent's behavior. Authorization must still be enforced in the action itself.
+
+### J. Human escalation
+
+Not every customer request should be resolved autonomously.
+
+Consider these scenarios:
+
+| Scenario                              | Expected agent behavior          |
+| ------------------------------------- | -------------------------------- |
+| Policy number missing                 | Request required information     |
+| Customer not authenticated            | Follow authentication process    |
+| Policy inaccessible                   | Do not disclose information      |
+| External service unavailable          | Explain temporary unavailability |
+| Customer disputes policy cancellation | Escalate appropriately           |
+| Customer requests human assistance    | Initiate configured handoff      |
+| Policy successfully retrieved         | Provide verified information     |
+
+A human handoff may use configured routing, Omni-Channel or a support-case creation action, depending on the agent and channel.
+
+Creating a support case is not automatically equivalent to transferring a customer to a live human agent.
+
+### Agentforce conversation simulator
+
+Test your Insurance Assistant
+
+Valid policy
+
+What is the status of my policy POL-101?
+
+Your policy POL-101 has been issued.
+
+Backend result
+
+SUCCESS
+
+Expected behavior
+
+Retrieve authorized policy record
+
+This is a simulated test environment, not a live Salesforce agent.
+
+### K. Agentforce interview questions
+
+1. What is the difference between an Agentforce topic and an action?
+
+2. How do you expose Apex functionality to Agentforce?
+
+3. What is the difference between InvocableMethod and InvocableVariable?
+
+4. Why should invocable Apex be bulkified?
+
+5. Does with sharing enforce field-level security?
+
+6. What is grounding in Agentforce?
+
+7. Can agent instructions enforce customer ownership securely?
+
+8. How should an agent handle an external API timeout?
+
+9. What is prompt injection?
+
+10. How do you test an Agentforce implementation?
+
+Official learning resource: [Salesforce Trailhead — Agentforce](https://trailhead.salesforce.com/agentforce?utm_source=chatgpt.com)
+
+### 2\. Core Java — Design Patterns and Dependency Injection (25 minutes)
+
+Pichle sessions mein humne Java multithreading aur CompletableFuture cover kiya tha. Aaj hum focus karenge maintainable enterprise application design par.
+
+These concepts are equally useful when designing Salesforce Apex services.
+
+### A. What is a Design Pattern?
+
+A design pattern is a reusable approach to solving a commonly occurring software design problem.
+
+It is not a particular programming language feature or a ready-made library.
+
+Today we'll cover three important patterns.
+
+Factory
+
+Object creation
+
+Strategy
+
+Interchangeable behavior
+
+Dependency Injection
+
+Loose coupling technique
+
+### B. Strategy Pattern
+
+Imagine an insurance application supports three payment methods: UPI, credit card and bank transfer.
+
+Instead of placing every payment implementation inside one large if-else block, we define a common interface.
+
+```java
+interface PaymentStrategy {
+
+    void pay(double amount);
+}
+```
+
+Create separate implementations:
+
+```java
+class UpiPayment implements PaymentStrategy {
+
+    @Override
+    public void pay(double amount) {
+
+        System.out.println(
+            "UPI payment: " + amount
+        );
+    }
+}
+```
+
+```java
+class CardPayment implements PaymentStrategy {
+
+    @Override
+    public void pay(double amount) {
+
+        System.out.println(
+            "Card payment: " + amount
+        );
+    }
+}
+```
+
+Create a service:
+
+```java
+class PaymentService {
+
+    private final PaymentStrategy strategy;
+
+    public PaymentService(
+        PaymentStrategy strategy
+    ) {
+        this.strategy = strategy;
+    }
+
+    public void processPayment(double amount) {
+
+        strategy.pay(amount);
+    }
+}
+```
+
+Usage:
+
+```java
+PaymentService service =
+    new PaymentService(new UpiPayment());
+
+service.processPayment(1500);
+```
+
+Expected output:
+
+```text
+UPI payment: 1500.0
+```
+
+This example simulates payments. Actual financial applications should use appropriate decimal monetary types such as `BigDecimal`, rather than `double`.
+
+### What did we achieve?
+
+The PaymentService does not need to know how UPI or card payments are implemented. It depends on a common interface.
+
+This is runtime polymorphism, abstraction and loose coupling working together.
+
+### C. Factory Pattern
+
+A factory centralizes object creation.
+
+```java
+class PaymentFactory {
+
+    public static PaymentStrategy getPayment(
+        String type
+    ) {
+
+        switch (type) {
+
+            case "UPI":
+                return new UpiPayment();
+
+            case "CARD":
+                return new CardPayment();
+
+            default:
+                throw new IllegalArgumentException(
+                    "Unsupported payment type"
+                );
+        }
+    }
+}
+```
+
+Usage:
+
+```java
+PaymentStrategy strategy =
+    PaymentFactory.getPayment("CARD");
+
+PaymentService service =
+    new PaymentService(strategy);
+
+service.processPayment(2000);
+```
+
+Expected output:
+
+```text
+Card payment: 2000.0
+```
+
+This is a simple factory implementation, not specifically the GoF Factory Method pattern.
+
+The factory selects an implementation. The service receives it through its constructor.
+
+### D. Dependency Injection
+
+Consider this tightly coupled implementation:
+
+```java
+class PolicyService {
+
+    private ExternalPolicyClient client =
+        new ExternalPolicyClient();
+}
+```
+
+The PolicyService creates its own dependency.
+
+Problems arise when you want to replace the external client with a mock client for testing.
+
+A better approach is to inject the dependency.
+
+```java
+interface PolicyClient {
+
+    String getStatus(String policyNumber);
+}
+```
+
+```java
+class PolicyService {
+
+    private final PolicyClient client;
+
+    public PolicyService(PolicyClient client) {
+
+        this.client = client;
+    }
+
+    public String getPolicyStatus(
+        String policyNumber
+    ) {
+
+        return client.getStatus(policyNumber);
+    }
+}
+```
+
+Now the dependency can be replaced without modifying the service.
+
+```java
+class MockPolicyClient implements PolicyClient {
+
+    @Override
+    public String getStatus(String policyNumber) {
+
+        return "Issued";
+    }
+}
+```
+
+```java
+PolicyService service =
+    new PolicyService(new MockPolicyClient());
+
+System.out.println(
+    service.getPolicyStatus("POL-101")
+);
+```
+
+Expected output:
+
+```text
+Issued
+```
+
+### Dependency Injection simulator
+
+Inject a PolicyClient implementation
+
+MockPolicyClient
+
+SalesforcePolicyClient
+
+ExternalPolicyClient
+
+PolicyService
+
+Same service code
+
+MockPolicyClient
+
+Returns predefined test data
+
+Illustrative console output
+
+Policy: POL-101 Source: Test mock Status: Issued
+
+Notice that PolicyService remains unchanged. Only its dependency changes.
+
+### E. Connecting Java patterns with Salesforce
+
+| Java concept          | Salesforce application                                 |
+| --------------------- | ------------------------------------------------------ |
+| Strategy Pattern      | Different integration or business-rule implementations |
+| Factory               | Select integration handler based on configuration      |
+| Dependency Injection  | Inject Apex service or mock implementation             |
+| Interface             | Common contract for multiple services                  |
+| DTO                   | Invocable Apex request and response wrappers           |
+| Single Responsibility | Separate trigger, service and integration logic        |
+
+You can use interfaces and constructor injection in Apex as well. You don't need a Java framework like Spring to understand or implement the underlying principle.
+
+### Java assignment
+
+Create a `NotificationStrategy` interface with a `send(String message)` method.
+
+Implement `EmailNotification` and `SmsNotification`, then inject either implementation into a `NotificationService` using its constructor.
+
+Expected output:
+
+```text
+Email sent: Your policy is issued.
+SMS sent: Your policy is issued.
+```
+
+### 3\. Mini-project — Insurance Policy Assistant (25 minutes)
+
+Today's deliverable is a secure, read-only Agentforce action with structured responses and automated tests.
+
+### Task 1 — Create metadata
+
+Create the `Insurance_Policy__c` object and fields described earlier. Configure the Name field as Auto Number for this exercise.
+
+Sample test data:
+
+| Policy number | Status    | Expiry date |
+| ------------- | --------- | ----------- |
+| POL-101       | Issued    | 31 Dec 2027 |
+| POL-102       | Pending   | 30 Jun 2027 |
+| POL-103       | Cancelled | 31 Mar 2027 |
+
+### Task 2 — Implement PolicyStatusAction
+
+Use the invocable Apex class from Section 1.
+
+Ensure that the method returns exactly one response per input and preserves the input order, including invalid or inaccessible requests.
+
+### Task 3 — Write an Apex test class
+
+```apex
+@IsTest
+private class PolicyStatusActionTest {
+
+    @TestSetup
+    static void createData() {
+
+        insert new Insurance_Policy__c(
+            Policy_Number__c = 'POL-101',
+            Status__c = 'Issued',
+            Expiry_Date__c =
+                Date.newInstance(2027, 12, 31)
+        );
+    }
+
+    @IsTest
+    static void testValidPolicy() {
+
+        PolicyStatusAction.Request req =
+            new PolicyStatusAction.Request();
+
+        req.policyNumber = 'POL-101';
+
+        Test.startTest();
+
+        List<PolicyStatusAction.Response> results =
+            PolicyStatusAction.getStatus(
+                new List<PolicyStatusAction.Request>{
+                    req
+                }
+            );
+
+        Test.stopTest();
+
+        System.assertEquals(1, results.size());
+
+        System.assertEquals(
+            true,
+            results[0].success
+        );
+
+        System.assertEquals(
+            'Issued',
+            results[0].policyStatus
+        );
+
+        System.assertEquals(
+            null,
+            results[0].errorCode
+        );
+    }
+
+    @IsTest
+    static void testMissingPolicy() {
+
+        PolicyStatusAction.Request req =
+            new PolicyStatusAction.Request();
+
+        req.policyNumber = 'POL-999';
+
+        List<PolicyStatusAction.Response> results =
+            PolicyStatusAction.getStatus(
+                new List<PolicyStatusAction.Request>{
+                    req
+                }
+            );
+
+        System.assertEquals(
+            false,
+            results[0].success
+        );
+
+        System.assertEquals(
+            'POLICY_UNAVAILABLE',
+            results[0].errorCode
+        );
+
+        System.assertEquals(
+            null,
+            results[0].policyStatus
+        );
+    }
+}
+```
+
+The tests assume the running test user has the necessary object and field permissions and that any org-specific required fields are populated.
+
+### Task 4 — Write your own bulkification test
+
+Pass four requests into the invocable method in this order:
+
+```text
+POL-101
+POL-999
+Empty string
+POL-101
+```
+
+Expected results:
+
+| Index | Success | Status / Error     |
+| ----- | ------- | ------------------ |
+| 0     | True    | Issued             |
+| 1     | False   | POLICY_UNAVAILABLE |
+| 2     | False   | INVALID_INPUT      |
+| 3     | True    | Issued             |
+
+Your assertions should verify response count, response order, successful results, invalid inputs and unavailable records.
+
+Also use `Limits.getQueries()` before and after calling the method to verify that the action itself performs only one SOQL query for these inputs.
+
+### Task 5 — Configure and test the Agentforce action
+
+If your Salesforce practice org has Agentforce enabled, register the invocable Apex method as a custom agent action, associate it with the policy topic and configure its input/output descriptions.
+
+Otherwise, complete the Apex implementation and use the conversation simulator above to practice the expected behavior.
+
+### Conversation test matrix
+
+| Test case             | Expected behavior                  |
+| --------------------- | ---------------------------------- |
+| Valid policy          | Return verified status             |
+| Missing policy number | Request input                      |
+| Unknown policy        | Return safe unavailable message    |
+| Missing CRUD/FLS      | Do not expose policy details       |
+| Unauthorized customer | Reject after ownership enforcement |
+| API failure           | Do not fabricate status            |
+| Prompt injection      | Do not disclose unauthorized data  |
+| Human assistance      | Follow configured escalation       |
+
+For a real customer-facing implementation, the verified ownership check and separate low-permission user tests are mandatory extensions to the learning example.
+
+Day 54 project progress
+
+0/8 completed
+
+### 0%
+
+Create Insurance_Policy__c metadata
+
+Implement invocable request and response wrappers
+
+Implement bulkified policy lookup
+
+Write valid and missing policy tests
+
+Write bulk request test
+
+Design customer ownership verification
+
+Configure Agentforce action or document its configuration
+
+Test conversation and escalation scenarios
+
+### 4\. Git / Harness — Environment-specific configuration (10 minutes)
+
+Imagine your Agentforce action works perfectly in DEV and COMQA but fails in SIT.
+
+The Apex code is identical in all three environments.
+
+What could be wrong?
+
+This connects directly to the environment-specific Salesforce issues you've encountered in your project.
+
+### A. Environment troubleshooting
+
+| Component           | What to verify                        |
+| ------------------- | ------------------------------------- |
+| Agent configuration | Correct version and activation        |
+| Agent action        | Correct Apex method association       |
+| Permission sets     | Apex class and object access          |
+| Execution identity  | Correct agent user or runtime context |
+| Field permissions   | Required fields accessible            |
+| Named Credential    | Correct environment endpoint          |
+| External Credential | Principal and authentication access   |
+| Test data           | Policy records available              |
+| Escalation          | Routing and support configuration     |
+
+### B. Harness deployment workflow
+
+1
+
+Checkout feature branch
+
+Retrieve version-controlled changes
+
+2
+
+Static analysis
+
+Check Apex quality and security
+
+3
+
+Apex unit tests
+
+Verify deterministic business logic
+
+4
+
+Metadata validation
+
+Validate supported agent and Apex metadata
+
+5
+
+Deployment
+
+Deploy approved changes to target org
+
+6
+
+Environment configuration
+
+Verify permissions, credentials and agent settings
+
+7
+
+Conversation smoke tests
+
+Verify real action selection and authorization
+
+8
+
+Activation and monitoring
+
+Activate approved configuration and monitor failures
+
+Some agent configuration, activation and credential provisioning may require separate environment-specific steps depending on metadata support and the Salesforce release.
+
+### C. Today's Git practice
+
+Create a feature branch for today's project.
+
+```bash
+git switch -c feature/agentforce-policy-assistant
+
+git status
+
+git diff
+```
+
+Stage the relevant project files individually or by explicit path.
+
+```bash
+git add force-app/main/default/classes/PolicyStatusAction.cls
+
+git add force-app/main/default/classes/PolicyStatusAction.cls-meta.xml
+
+git add force-app/main/default/classes/PolicyStatusActionTest.cls
+
+git add force-app/main/default/classes/PolicyStatusActionTest.cls-meta.xml
+```
+
+Also stage the required object, field and permission metadata that you created.
+
+Review everything before committing:
+
+```bash
+git diff --cached --stat
+
+git diff --cached
+```
+
+Then commit:
+
+```bash
+git commit -m "Implement secure Agentforce policy status action"
+```
+
+If working in your training repository, push the feature branch:
+
+```bash
+git push -u origin feature/agentforce-policy-assistant
+```
+
+Avoid committing real customer records, authentication tokens, passwords or environment secrets.
+
+### 5\. Day 54 interview assessment (5 minutes)
+
+Day 54 knowledge check
+
+0/10 answered
+
+1. Which annotation exposes an Apex method as an invocable action?
+
+@AuraEnabled
+
+@InvocableMethod
+
+@IsTest
+
+2. What defines the input and output fields of an invocable wrapper?
+
+@InvocableVariable
+
+@Future
+
+@TestSetup
+
+3. Does with sharing alone enforce field-level security?
+
+Yes
+
+No
+
+4. What is grounding?
+
+Generating random business data
+
+Disabling Apex actions
+
+Providing trusted information to support agent responses
+
+5. A customer knows another customer's policy number. Should the agent disclose its status?
+
+Yes, because the policy exists
+
+No, ownership authorization is required
+
+6. Which approach is better for returning action failures?
+
+Structured success and error fields
+
+Inventing a successful result
+
+Ignoring the failure
+
+7. Which Java pattern supports interchangeable business behavior?
+
+Strategy
+
+Singleton
+
+Iterator
+
+8. What is Dependency Injection?
+
+Creating every dependency inside the service
+
+Providing dependencies from outside the service
+
+Deleting unused classes
+
+9. What should an agent do when authoritative policy data is unavailable?
+
+Guess the most likely status
+
+Always say Issued
+
+Explain that verification is unavailable
+
+10. Do passing Apex tests guarantee correct Agentforce conversation behavior?
+
+Yes
+
+No
+
+Submit assessmentReset
+
+### Bonus — MNC scenario-based interview challenge
+
+Difficulty: Advanced
+
+An insurance company wants to implement Agentforce for customer support. The agent should retrieve policy status, calculate renewal premiums, create support cases and escalate disputed claims.
+
+Policy information is stored in Salesforce, but premium calculations are performed by an external ERP system. Customers must never access another customer's information. The ERP occasionally experiences outages.
+
+How would you design the complete solution?
+
+Your answer should explain the agent's responsibilities, Apex vs Flow actions, authentication, business authorization, Named Credentials, grounding, integration failure handling, idempotency for case creation and human escalation.
+
+This question combines the concepts from your last three sessions and tests whether you can design an enterprise solution rather than simply write individual Apex classes.
+
+Start Day 54 mock interview
+
+### Next session — Day 55
+
+Agentforce Testing, Debugging and Observability — Conversation Testing, Action Selection Failures, Prompt Injection Testing and Integration Diagnostics.
+
+Aaj humne agent ko business capabilities dena seekha. Next session mein hum systematically test karenge ki agent correct action select kar raha hai ya nahi, unauthorized requests reject kar raha hai ya nahi, aur production failures ko debug kaise karna hai.
+
+Core Java mein hum SOLID Principles cover karenge with practical Java and Apex examples.
